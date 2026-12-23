@@ -3,11 +3,12 @@
 
 use crate::bail;
 use crate::hash;
+use crate::update;
 use crate::util::{self, Ctx, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub struct Game {
     /// Folder that holds PS3_GAME (and usually PS3_DISC.SFB).
@@ -144,26 +145,428 @@ pub fn classify(path: &Path) -> Result<Kind> {
     Ok(Kind::Unknown)
 }
 
-/// RPCS3's command line decrypter ("--decrypt <path>") writes EBOOT.elf next to EBOOT.BIN.
+/// RPCS3's command line decrypter writes EBOOT.elf next to EBOOT.BIN.
+/// Runs headlessly (`--no-gui --allow-any-location`) so a portable download inside `.installer/`
+/// never pops up a GUI window or rejects its folder path.
 pub fn decrypt_with_rpcs3(rpcs3: &Path, bin: &Path) -> Result<()> {
     util::info(&format!("Running RPCS3 to decrypt {} ...", bin.display()));
-    let mut cmd = Command::new(rpcs3);
-    cmd.arg("--decrypt").arg(bin);
     if let Some(d) = rpcs3.parent() {
-        cmd.current_dir(d);
+        let _ = fs::create_dir_all(d.join("log"));
     }
-    util::run(&mut cmd)
+    let run_once = |args: &[&str]| -> Result<()> {
+        let mut cmd = Command::new(rpcs3);
+        cmd.args(args).arg(bin);
+        if let Some(d) = rpcs3.parent() {
+            cmd.current_dir(d);
+        }
+        util::run(&mut cmd)
+    };
+    let elf = bin.with_file_name("EBOOT.elf");
+    if run_once(&["--no-gui", "--allow-any-location", "--decrypt"]).is_ok() && elf.is_file() {
+        return Ok(());
+    }
+    // Fallback for older RPCS3 builds that do not understand `--allow-any-location`.
+    run_once(&["--decrypt"])
 }
 
 pub fn manual_decrypt_help(bin: &Path) -> String {
     format!(
         "Your EBOOT.BIN is encrypted (a retail SELF). The installer needs the decrypted EBOOT.elf.\n\
          \n\
-         Easiest: re-run with  --rpcs3 \"C:\\path\\to\\rpcs3.exe\"  and the installer will ask RPCS3 to do it.\n\
-         Or by hand in RPCS3:  Utilities -> Decrypt PS3 Binaries -> pick\n    {}\n\
+         The installer normally downloads RPCS3 automatically; if you are offline, pass\n    \
+         --rpcs3 \"C:\\path\\to\\rpcs3.exe\"\n\
+         Or decrypt by hand in RPCS3:  Utilities -> Decrypt PS3 Binaries -> pick\n    {}\n\
          RPCS3 writes EBOOT.elf next to it; then run the installer again.",
         bin.display()
     )
+}
+
+/// Where the installer caches an automatically downloaded portable RPCS3.
+pub fn rpcs3_cache_dir(root: &Path) -> PathBuf {
+    root.join(".installer").join("tools").join("rpcs3")
+}
+
+/// rpcs3.exe in the usual user/system folders.
+pub fn find_rpcs3() -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for v in ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA", "APPDATA"] {
+        if let Ok(p) = std::env::var(v) {
+            roots.push(PathBuf::from(p));
+        }
+    }
+    if let Ok(h) = std::env::var("USERPROFILE") {
+        let h = PathBuf::from(h);
+        for s in [
+            "Desktop",
+            "Downloads",
+            "Documents",
+            "Games",
+            "Emulators",
+            "OneDrive\\Desktop",
+            "OneDrive\\Documents",
+        ] {
+            roots.push(h.join(s));
+        }
+        roots.push(h);
+    }
+    for d in [
+        "C:\\",
+        "D:\\",
+        "E:\\",
+        "C:\\Games",
+        "D:\\Games",
+        "C:\\Emulators",
+        "D:\\Emulators",
+    ] {
+        roots.push(PathBuf::from(d));
+    }
+    for r in roots {
+        let direct = r.join("rpcs3.exe");
+        if direct.is_file() {
+            return Some(direct);
+        }
+        let Ok(rd) = fs::read_dir(&r) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if e.file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("rpcs3")
+            {
+                let p = e.path().join("rpcs3.exe");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Find an already-available RPCS3 binary without downloading anything.
+pub fn find_existing_rpcs3(root: &Path, explicit: Option<&Path>) -> Result<Option<PathBuf>> {
+    if let Some(p) = explicit {
+        if !p.is_file() {
+            bail!("--rpcs3 does not exist: {}", p.display());
+        }
+        return Ok(Some(p.to_path_buf()));
+    }
+    for cand in [
+        rpcs3_cache_dir(root).join("rpcs3.exe"),
+        root.join("tools").join("rpcs3").join("rpcs3.exe"),
+    ] {
+        if cand.is_file() {
+            return Ok(Some(cand));
+        }
+    }
+    Ok(find_rpcs3())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rpcs3Release {
+    pub version: String,
+    pub url: String,
+    pub sha256: Option<String>,
+}
+
+/// Parse `https://update.rpcs3.net/?api=v2&c=00000000&os_type=windows&os_arch=x64`.
+pub fn parse_rpcs3_update_api(data: &[u8]) -> Result<Rpcs3Release> {
+    let j = update::parse_json(data)?;
+    let latest = j
+        .get("latest_build")
+        .ctx(|| "RPCS3 update API response has no latest_build")?;
+    let win = latest
+        .get("windows")
+        .ctx(|| "RPCS3 update API response has no windows build")?;
+    let url = win
+        .get("download")
+        .and_then(|v| v.str())
+        .filter(|s| !s.is_empty())
+        .ctx(|| "RPCS3 update API response has no windows download URL")?
+        .to_string();
+    let version = latest
+        .get("version")
+        .and_then(|v| v.str())
+        .unwrap_or("latest")
+        .to_string();
+    let sha256 = win
+        .get("checksum")
+        .and_then(|v| v.str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    Ok(Rpcs3Release {
+        version,
+        url,
+        sha256,
+    })
+}
+
+/// Parse `https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest`.
+pub fn parse_rpcs3_github_release(data: &[u8]) -> Result<Rpcs3Release> {
+    let j = update::parse_json(data)?;
+    let version = j
+        .get("tag_name")
+        .or_else(|| j.get("name"))
+        .and_then(|v| v.str())
+        .unwrap_or("latest")
+        .to_string();
+    let assets = match j.get("assets") {
+        Some(update::Json::Arr(v)) => v,
+        _ => bail!("RPCS3 GitHub release has no assets array"),
+    };
+    let mut fallback_url: Option<String> = None;
+    for a in assets {
+        let Some(name) = a.get("name").and_then(|v| v.str()) else {
+            continue;
+        };
+        let Some(url) = a.get("browser_download_url").and_then(|v| v.str()) else {
+            continue;
+        };
+        let low = name.to_ascii_lowercase();
+        if low.ends_with("_win64_msvc.7z") {
+            return Ok(Rpcs3Release {
+                version,
+                url: url.to_string(),
+                sha256: None,
+            });
+        }
+        if low.ends_with(".7z") && fallback_url.is_none() {
+            fallback_url = Some(url.to_string());
+        }
+    }
+    let url = fallback_url.ctx(|| "RPCS3 GitHub release has no .7z asset")?;
+    Ok(Rpcs3Release {
+        version,
+        url,
+        sha256: None,
+    })
+}
+
+fn curl_prog() -> PathBuf {
+    if cfg!(windows) {
+        std::env::var("SystemRoot")
+            .map(|r| PathBuf::from(r).join("System32").join("curl.exe"))
+            .ok()
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("curl.exe"))
+    } else {
+        PathBuf::from("curl")
+    }
+}
+
+fn curl_base(url: &str, accept: Option<&str>, github_auth: bool) -> Command {
+    let mut c = Command::new(curl_prog());
+    c.args([
+        "-fsSL",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--connect-timeout",
+        "20",
+        "-A",
+        "infamous-installer",
+    ]);
+    if let Some(a) = accept {
+        c.arg("-H").arg(format!("Accept: {a}"));
+    }
+    if github_auth {
+        if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
+            if !tok.trim().is_empty() {
+                c.arg("-H")
+                    .arg(format!("Authorization: Bearer {}", tok.trim()));
+            }
+        }
+    }
+    c.arg(url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c.stdin(Stdio::null());
+    c
+}
+
+fn fetch_url_bytes(url: &str, accept: Option<&str>, github_auth: bool) -> Result<Vec<u8>> {
+    let out = curl_base(url, accept, github_auth)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .ctx(|| "could not run curl (it is part of Windows 10 and 11)")?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!(
+            "request to {url} failed: {}",
+            if err.is_empty() { "no response" } else { &err }
+        );
+    }
+    Ok(out.stdout)
+}
+
+fn download_url_file(url: &str, dest: &Path) -> Result<()> {
+    util::ensure_parent(dest)?;
+    let out = curl_base(url, None, false)
+        .arg("-o")
+        .arg(dest)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ctx(|| "could not run curl (it is part of Windows 10 and 11)")?;
+    if !out.status.success() {
+        let _ = fs::remove_file(dest);
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!(
+            "download failed ({url}): {}",
+            if err.is_empty() { "no response" } else { &err }
+        );
+    }
+    Ok(())
+}
+
+/// Query the official RPCS3 update service first (includes SHA-256 and avoids GitHub API rate
+/// limits), falling back to `RPCS3/rpcs3-binaries-win` GitHub Releases.
+pub fn fetch_latest_rpcs3_release() -> Result<Rpcs3Release> {
+    let update_url = "https://update.rpcs3.net/?api=v2&c=00000000&os_type=windows&os_arch=x64";
+    match fetch_url_bytes(update_url, None, false).and_then(|b| parse_rpcs3_update_api(&b)) {
+        Ok(rel) => Ok(rel),
+        Err(first_err) => {
+            let gh_url = "https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest";
+            fetch_url_bytes(gh_url, Some("application/vnd.github+json"), true)
+                .and_then(|b| parse_rpcs3_github_release(&b))
+                .map_err(|gh_err| {
+                    util::Error(format!(
+                        "could not look up the latest RPCS3 release ({first_err}; GitHub fallback: {gh_err})"
+                    ))
+                })
+        }
+    }
+}
+
+fn extract_7z(archive: &Path, dest: &Path) -> Result<()> {
+    fs::create_dir_all(dest).ctx(|| format!("creating {}", dest.display()))?;
+    let tar = if cfg!(windows) {
+        std::env::var("SystemRoot")
+            .map(|s| PathBuf::from(s).join("System32").join("tar.exe"))
+            .ok()
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("tar.exe"))
+    } else {
+        PathBuf::from("tar")
+    };
+    let mut cmd = Command::new(&tar);
+    cmd.arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let tar_err = match cmd.output() {
+        Ok(out) if out.status.success() => return Ok(()),
+        Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+
+    // Fallback: 7-Zip if Windows' bundled bsdtar is too old to support .7z.
+    let mut seven_z = util::find_in_path("7z", None);
+    if seven_z.is_none() && cfg!(windows) {
+        let p = PathBuf::from(r"C:\Program Files\7-Zip\7z.exe");
+        if p.is_file() {
+            seven_z = Some(p);
+        }
+    }
+    if let Some(sz) = seven_z {
+        let mut c = Command::new(sz);
+        c.arg("x")
+            .arg("-y")
+            .arg(format!("-o{}", dest.display()))
+            .arg(archive)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        if let Ok(out) = c.output() {
+            if out.status.success() {
+                return Ok(());
+            }
+        }
+    }
+    bail!("unpacking RPCS3 archive failed ({tar_err})")
+}
+
+/// Download and unpack the latest portable Windows RPCS3 build into `dest_dir`.
+pub fn download_rpcs3(dest_dir: &Path, log: &dyn Fn(String)) -> Result<PathBuf> {
+    if !cfg!(windows) {
+        bail!("automatic RPCS3 download is only supported on Windows; pass --rpcs3 <path>");
+    }
+    let exe = dest_dir.join("rpcs3.exe");
+    if exe.is_file() {
+        return Ok(exe);
+    }
+    log("Checking latest RPCS3 Windows release ...".into());
+    let rel = fetch_latest_rpcs3_release()?;
+    log(format!("Downloading RPCS3 {} ...", rel.version));
+
+    let parent = dest_dir
+        .parent()
+        .ctx(|| format!("{} has no parent folder", dest_dir.display()))?;
+    fs::create_dir_all(parent).ctx(|| format!("creating {}", parent.display()))?;
+    let archive = parent.join("rpcs3.7z.part");
+    let stage = parent.join("rpcs3.staging");
+    let _ = fs::remove_file(&archive);
+    let _ = fs::remove_dir_all(&stage);
+
+    download_url_file(&rel.url, &archive)?;
+    if let Some(expected) = &rel.sha256 {
+        let got = hash::sha256_file(&archive)?;
+        if &got != expected {
+            let _ = fs::remove_file(&archive);
+            bail!("RPCS3 download checksum mismatch (expected {expected}, got {got})");
+        }
+    }
+
+    log("Unpacking RPCS3 ...".into());
+    if let Err(e) = extract_7z(&archive, &stage) {
+        let _ = fs::remove_file(&archive);
+        let _ = fs::remove_dir_all(&stage);
+        return Err(e);
+    }
+    let _ = fs::remove_file(&archive);
+    if !stage.join("rpcs3.exe").is_file() {
+        let _ = fs::remove_dir_all(&stage);
+        bail!("unpacked RPCS3 archive did not contain rpcs3.exe");
+    }
+    if dest_dir.exists() {
+        fs::remove_dir_all(dest_dir).ctx(|| format!("removing old {}", dest_dir.display()))?;
+    }
+    fs::rename(&stage, dest_dir).ctx(|| {
+        format!(
+            "moving unpacked RPCS3 from {} to {}",
+            stage.display(),
+            dest_dir.display()
+        )
+    })?;
+    log(format!("RPCS3 ready at {}", exe.display()));
+    Ok(exe)
+}
+
+/// Locate an existing RPCS3 installation or download the latest release into `.installer/tools/rpcs3`.
+pub fn ensure_rpcs3(root: &Path, explicit: Option<&Path>, log: &dyn Fn(String)) -> Result<PathBuf> {
+    if let Some(found) = find_existing_rpcs3(root, explicit)? {
+        return Ok(found);
+    }
+    download_rpcs3(&rpcs3_cache_dir(root), log)
 }
 
 /// WWS job modules embedded in the PPU ELF. Layout (big-endian words):
@@ -258,5 +661,45 @@ mod tests {
         let m = parse_sfo(&d).unwrap();
         assert_eq!(m["TITLE"], "inFamous");
         assert_eq!(m["TITLE_ID"], "BCES00220");
+    }
+
+    #[test]
+    fn parse_rpcs3_update_api_json() {
+        let sample = br#"{
+            "return_code": -1,
+            "latest_build": {
+                "version": "0.0.44-20783",
+                "windows": {
+                    "download": "https:\/\/github.com\/RPCS3\/rpcs3-binaries-win\/releases\/download\/build-abc\/rpcs3-v0.0.44-20783-abc_win64_msvc.7z",
+                    "size": 36659823,
+                    "checksum": "86704603AD1889DA591BED5CFA05B57631681E931DB2B3482F176E7BE6FDE79D"
+                }
+            }
+        }"#;
+        let rel = parse_rpcs3_update_api(sample).unwrap();
+        assert_eq!(rel.version, "0.0.44-20783");
+        assert_eq!(
+            rel.url,
+            "https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-abc/rpcs3-v0.0.44-20783-abc_win64_msvc.7z"
+        );
+        assert_eq!(
+            rel.sha256.as_deref(),
+            Some("86704603ad1889da591bed5cfa05b57631681e931db2b3482f176e7be6fde79d")
+        );
+    }
+
+    #[test]
+    fn parse_rpcs3_github_release_json() {
+        let sample = br#"{
+            "tag_name": "build-1234",
+            "assets": [
+                {"name": "rpcs3-v0.0.44_win64_clang.7z", "browser_download_url": "https://example.invalid/clang.7z"},
+                {"name": "rpcs3-v0.0.44_win64_msvc.7z", "browser_download_url": "https://example.invalid/msvc.7z"}
+            ]
+        }"#;
+        let rel = parse_rpcs3_github_release(sample).unwrap();
+        assert_eq!(rel.version, "build-1234");
+        assert_eq!(rel.url, "https://example.invalid/msvc.7z");
+        assert_eq!(rel.sha256, None);
     }
 }

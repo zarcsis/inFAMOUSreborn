@@ -296,7 +296,7 @@ impl App {
             payload_bytes: 0,
             load_error: None,
             title: "inFamous".into(),
-            title_ids: vec!["BCES00220".into()],
+            title_ids: vec!["BCES00220".into(), "BCES00609".into()],
             link_name: "Infamous (Europe) (Fr,De,Es,It,Nl)".into(),
             update_repo: None,
             update_branch: "main".into(),
@@ -613,12 +613,7 @@ impl App {
                 let r = self.reqs.lock().unwrap();
                 matches!(r.python, Check::Ok(_)) && matches!(r.tools, Check::Ok(_))
             }
-            Page::Game => match self.game_info() {
-                Some(i) => {
-                    !i.needs_rpcs3 || self.rpcs3.as_ref().map(|p| p.is_file()).unwrap_or(false)
-                }
-                None => false,
-            },
+            Page::Game => self.game_info().is_some(),
             Page::Location => !self.location.trim().is_empty(),
             _ => false,
         }
@@ -710,8 +705,8 @@ impl App {
         let mut install = None;
         for (i, (name, what, c)) in [
             (
-                "Python 3",
-                "Runs the tools that rebuild the game code.",
+                "Python (managed by uv)",
+                "Installs an isolated local Python automatically; no system Python needed.",
                 &python,
             ),
             (
@@ -904,16 +899,13 @@ impl App {
                 card(ui, |ui| {
                     ui.horizontal(|ui| {
                         let found = self.rpcs3.as_ref().map(|p| p.is_file()).unwrap_or(false);
-                        icon(ui, if found { Icon::Ok } else { Icon::Warn });
+                        icon(ui, Icon::Ok);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 3.0;
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("RPCS3").strong());
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if !found && ui.add(secondary("Download RPCS3")).clicked() {
-                                        setup::open_url("https://rpcs3.net/download");
-                                    }
-                                    if ui.add(if found { secondary("Change...") } else { primary("Locate rpcs3.exe...") }).clicked() {
+                                    if ui.add(secondary(if found { "Change..." } else { "Locate rpcs3.exe..." })).clicked() {
                                         if let Some(p) = rfd::FileDialog::new().set_title("Find rpcs3.exe").add_filter("RPCS3", &["exe"]).pick_file() {
                                             self.rpcs3 = Some(p);
                                         }
@@ -922,9 +914,9 @@ impl App {
                             });
                             let t = match (&self.rpcs3, found) {
                                 (Some(p), true) => format!("Found: {}\nUsed once to unlock the game's program file (EBOOT.BIN).", p.display()),
-                                _ => "The PS3 emulator RPCS3 is used once to unlock the game's program file (EBOOT.BIN). Install it (free), then locate rpcs3.exe.".into(),
+                                _ => "RPCS3 will be downloaded automatically during installation (~35 MB) to unlock EBOOT.BIN, or pick an existing rpcs3.exe.".into(),
                             };
-                            ui.label(RichText::new(t).small().color(if found { MUTED } else { WARN }));
+                            ui.label(RichText::new(t).small().color(MUTED));
                         });
                     });
                 });

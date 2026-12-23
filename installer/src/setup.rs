@@ -80,9 +80,18 @@ pub enum Check {
 }
 
 pub fn check_python() -> Check {
-    match toolchain::find_python(None, (3, 10)) {
-        Ok((p, v)) => Check::Ok(format!("Python {}.{} ({})", v.0, v.1, p.prog.join(" "))),
-        Err(e) => Check::Missing(e.to_string()),
+    match toolchain::find_uv(None) {
+        Some(p) => {
+            let ver = toolchain::uv_version(&p).unwrap_or_else(|| "uv".into());
+            Check::Ok(format!(
+                "{ver} ({}) -- installs local Python automatically",
+                p.display()
+            ))
+        }
+        None => Check::Ok(
+            "Managed automatically via uv (downloaded during installation; no system Python needed)"
+                .into(),
+        ),
     }
 }
 
@@ -171,46 +180,43 @@ fn pump(p: Box<dyn Read + Send>, tx: &mpsc::Sender<String>) {
 }
 
 pub fn install_python(log: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    if toolchain::find_uv(None).is_some() {
+        return Ok(());
+    }
     if !has_winget() {
-        return Err("winget is not available on this PC. Install Python 3.12 from python.org (tick \"Add python.exe to PATH\").".into());
+        return Ok(());
     }
     let r = run_logged(
         Command::new("winget").args([
             "install",
             "-e",
             "--id",
-            "Python.Python.3.12",
+            "astral-sh.uv",
             "--scope",
             "user",
             "--silent",
             "--accept-package-agreements",
             "--accept-source-agreements",
             "--disable-interactivity",
-            "--override",
-            "/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0",
         ]),
         log,
     );
     refresh_path();
-    match (r, check_python()) {
-        (_, Check::Ok(_)) => Ok(()),
-        (Err(e), _) => Err(format!("the Python installer failed ({e})")),
-        (Ok(()), c) => Err(format!(
-            "Python was installed but can't be found yet: {c:?}"
-        )),
+    match (r, toolchain::find_uv(None)) {
+        (_, Some(_)) => Ok(()),
+        (Err(e), None) => Err(format!("uv installation failed ({e})")),
+        (Ok(()), None) => Ok(()),
     }
 }
 
 const VS_COMPONENTS: &[&str] = &[
     "Microsoft.VisualStudio.Workload.VCTools",
     "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-    "Microsoft.VisualStudio.Component.Windows11SDK.22621",
     "Microsoft.VisualStudio.Component.VC.CMake.Project",
     "Microsoft.VisualStudio.Component.VC.Llvm.Clang",
-    "Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset",
 ];
 
-/// Any Visual Studio 2022 installation (with or without the C++ parts).
+/// Any Visual Studio 2022 or 2026 installation (with or without the C++ parts), newest first.
 fn any_vs() -> Option<PathBuf> {
     let pf =
         std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
@@ -219,7 +225,7 @@ fn any_vs() -> Option<PathBuf> {
         "-products",
         "*",
         "-version",
-        "[17.0,18.0)",
+        "[17.0,)",
         "-latest",
         "-property",
         "installationPath",
@@ -282,7 +288,7 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
                 "install",
                 "-e",
                 "--id",
-                "Microsoft.VisualStudio.2022.BuildTools",
+                "Microsoft.VisualStudio.BuildTools",
                 "--accept-package-agreements",
                 "--accept-source-agreements",
                 "--disable-interactivity",
@@ -292,7 +298,7 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
             log,
         )
     } else {
-        Err("winget is not available. Install \"Build Tools for Visual Studio 2022\" from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools for Windows\".".into())
+        Err("winget is not available. Install \"Build Tools for Visual Studio 2026\" from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang Compiler for Windows\".".into())
     };
     refresh_path();
     match (r, check_build_tools()) {
@@ -402,60 +408,7 @@ pub fn check_game(src: &GameSource, title_ids: &[String]) -> Result<GameInfo, Ga
 
 /// rpcs3.exe in the usual places.
 pub fn find_rpcs3() -> Option<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for v in ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA", "APPDATA"] {
-        if let Ok(p) = std::env::var(v) {
-            roots.push(PathBuf::from(p));
-        }
-    }
-    if let Ok(h) = std::env::var("USERPROFILE") {
-        let h = PathBuf::from(h);
-        for s in [
-            "Desktop",
-            "Downloads",
-            "Documents",
-            "Games",
-            "Emulators",
-            "OneDrive\\Desktop",
-            "OneDrive\\Documents",
-        ] {
-            roots.push(h.join(s));
-        }
-        roots.push(h);
-    }
-    for d in [
-        "C:\\",
-        "D:\\",
-        "E:\\",
-        "C:\\Games",
-        "D:\\Games",
-        "C:\\Emulators",
-        "D:\\Emulators",
-    ] {
-        roots.push(PathBuf::from(d));
-    }
-    for r in roots {
-        let direct = r.join("rpcs3.exe");
-        if direct.is_file() {
-            return Some(direct);
-        }
-        let Ok(rd) = std::fs::read_dir(&r) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            if e.file_name()
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .contains("rpcs3")
-            {
-                let p = e.path().join("rpcs3.exe");
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    None
+    game::find_rpcs3()
 }
 
 pub fn default_location(title: &str) -> PathBuf {
@@ -1132,7 +1085,17 @@ fn run_cli(
                     }
                 }
             }
-        } else if t.starts_with("Lifting") || t.contains("lifted ") || t.starts_with("Writing") {
+        } else if t.starts_with("Lifting")
+            || t.contains("lifted ")
+            || t.starts_with("Writing")
+            || t.starts_with("Checking latest RPCS3")
+            || t.starts_with("Downloading RPCS3")
+            || t.starts_with("Unpacking RPCS3")
+            || t.starts_with("Running RPCS3")
+            || t.starts_with("Downloading uv")
+            || t.starts_with("Creating a local Python")
+            || t.starts_with("Installing Python packages")
+        {
             let mut g = p.lock().unwrap();
             g.detail = t.chars().take(110).collect();
         }
@@ -1295,5 +1258,65 @@ mod tests {
         assert!(root.join("infamous-recomp/README.md").exists());
         assert_eq!(lines.lock().unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn check_game_accepts_bces00220_and_bces00609() {
+        let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("infamous.toml");
+        let manifest = Manifest::load(&manifest_path).unwrap();
+        assert!(manifest.title_ids.iter().any(|id| id == "BCES00220"));
+        assert!(manifest.title_ids.iter().any(|id| id == "BCES00609"));
+
+        let make_sfo = |tid: &str| {
+            let keys = b"TITLE\0TITLE_ID\0\0";
+            let title = b"inFamous\0\0\0\0";
+            let mut tid_buf = [0u8; 16];
+            tid_buf[..tid.len()].copy_from_slice(tid.as_bytes());
+            let n = 2u32;
+            let key_tab = 20 + 16 * n;
+            let data_tab = key_tab + keys.len() as u32;
+            let mut d = Vec::new();
+            d.extend_from_slice(b"\0PSF");
+            d.extend_from_slice(&0x0101u32.to_le_bytes());
+            d.extend_from_slice(&key_tab.to_le_bytes());
+            d.extend_from_slice(&data_tab.to_le_bytes());
+            d.extend_from_slice(&n.to_le_bytes());
+            for (ko, len, max, off) in [
+                (0u16, 9u32, 12u32, 0u32),
+                (6, (tid.len() + 1) as u32, 16, 12),
+            ] {
+                d.extend_from_slice(&ko.to_le_bytes());
+                d.extend_from_slice(&0x0204u16.to_le_bytes());
+                d.extend_from_slice(&len.to_le_bytes());
+                d.extend_from_slice(&max.to_le_bytes());
+                d.extend_from_slice(&off.to_le_bytes());
+            }
+            d.extend_from_slice(keys);
+            d.extend_from_slice(title);
+            d.extend_from_slice(&tid_buf);
+            d
+        };
+
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("check-game-tids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for (tid, expect_ok) in [
+            ("BCES00220", true),
+            ("BCES00609", true),
+            ("BCUS98119", false),
+        ] {
+            let dir = base.join(tid);
+            let usrdir = dir.join("PS3_GAME").join("USRDIR");
+            std::fs::create_dir_all(&usrdir).unwrap();
+            std::fs::write(dir.join("PS3_GAME").join("PARAM.SFO"), make_sfo(tid)).unwrap();
+            let res = check_game(&GameSource::Folder(dir), &manifest.title_ids);
+            assert_eq!(
+                res.is_ok(),
+                expect_ok,
+                "unexpected result for {tid}: {res:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

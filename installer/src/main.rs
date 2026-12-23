@@ -34,7 +34,7 @@ USAGE
 OPTIONS
   --game DIR        your game dump: the folder that contains PS3_GAME
   --rpcs3 EXE       rpcs3.exe, used to decrypt EBOOT.BIN if there is no EBOOT.elf yet
-  --python EXE      Python 3.10+ to use (default: py launcher / python on PATH)
+  --python EXE      use a specific Python executable instead of uv-managed local Python
   --root DIR        the port checkout (default: found from the installer's location)
   --jobs N          worker processes for the lifters (default: CPU count)
   --build-jobs N    parallel compiler jobs (default: 4; each needs several GB of RAM)
@@ -275,15 +275,12 @@ impl Session {
                 util::run(Command::new(py).arg(&tool).arg(&bin).arg("-o").arg(&elf))?;
             }
             game::Kind::RetailSelf => {
-                let rpcs3 = self.o.rpcs3.clone().or_else(|| {
-                    // A copy of RPCS3 that lives next to the checkout.
-                    [self.root.join("tools").join("rpcs3").join("rpcs3.exe")]
-                        .into_iter()
-                        .find(|p| p.is_file())
-                });
-                let rpcs3 = match rpcs3 {
-                    Some(r) => r,
-                    None if !self.o.yes => {
+                let rpcs3 = match game::ensure_rpcs3(&self.root, self.o.rpcs3.as_deref(), &|m| {
+                    util::info(&m)
+                }) {
+                    Ok(r) => r,
+                    Err(e) if !self.o.yes => {
+                        util::warn(&format!("Could not prepare RPCS3 automatically: {e}"));
                         println!("\n{}\n", game::manual_decrypt_help(&bin));
                         let a = util::prompt("Path to rpcs3.exe (or Enter to stop): ");
                         if a.is_empty() {
@@ -291,7 +288,7 @@ impl Session {
                         }
                         PathBuf::from(a)
                     }
-                    None => bail!("{}", game::manual_decrypt_help(&bin)),
+                    Err(e) => bail!("{e}\n\n{}", game::manual_decrypt_help(&bin)),
                 };
                 game::decrypt_with_rpcs3(&rpcs3, &bin)?;
                 if !elf.is_file() {
@@ -312,13 +309,6 @@ impl Session {
 
     fn python(&self) -> Result<PathBuf> {
         util::heading("Python");
-        let (base, v) = toolchain::find_python(self.o.python.as_deref(), self.m.py_min)?;
-        util::info(&format!(
-            "Using Python {}.{} ({})",
-            v.0,
-            v.1,
-            base.prog.join(" ")
-        ));
         let reqs: Vec<PathBuf> = self
             .m
             .py_requirements
@@ -330,9 +320,29 @@ impl Session {
                 bail!("missing {}", r.display());
             }
         }
-        toolchain::prepare_venv(
-            &base,
-            &self.root.join(".installer").join("venv"),
+        let venv_dir = self.root.join(".installer").join("venv");
+        if let Some(explicit) = self.o.python.as_deref() {
+            let (base, v) = toolchain::find_python(Some(explicit), self.m.py_min)?;
+            util::info(&format!(
+                "Using explicit Python {}.{} ({})",
+                v.0,
+                v.1,
+                base.prog.join(" ")
+            ));
+            return toolchain::prepare_venv(&base, &venv_dir, &reqs, &self.m.py_packages);
+        }
+        let uv = toolchain::ensure_uv(&self.root, &|m| util::info(&m))?;
+        let ver = toolchain::uv_version(&uv).unwrap_or_else(|| "uv".into());
+        util::info(&format!(
+            "Using {ver} ({}) for local Python {}",
+            uv.display(),
+            self.m.py_version
+        ));
+        toolchain::prepare_venv_uv(
+            &uv,
+            &self.m.py_version,
+            &self.root.join(".installer").join("python"),
+            &venv_dir,
             &reqs,
             &self.m.py_packages,
         )
@@ -347,11 +357,18 @@ fn eboot_hash_check(s: &Session, elf: &Path, lock: Option<&lock::Lock>) -> Resul
         expected.push(e);
     }
     if !expected.is_empty() && !expected.contains(&sha) {
-        let msg = "this EBOOT.elf is not the version the port was made from (expected the European release BCES00220, v1.00 disc executable)";
+        let ids = if s.m.title_ids.is_empty() {
+            "BCES00220".to_string()
+        } else {
+            s.m.title_ids.join(" / ")
+        };
+        let msg = format!(
+            "this EBOOT.elf is not the version the port was made from (expected the European release {ids}, v1.00 disc executable)"
+        );
         if !s.o.force {
             bail!("{msg}.\n    --force tries anyway; expect the patch step to fail.");
         }
-        util::warn(msg);
+        util::warn(&msg);
     }
     Ok(sha)
 }
@@ -865,17 +882,31 @@ fn cmd_package(s: &Session) -> Result<()> {
 fn cmd_doctor(s: &Session) -> Result<()> {
     let mut ok = true;
     util::heading("Python");
-    match toolchain::find_python(s.o.python.as_deref(), s.m.py_min) {
-        Ok((p, v)) => util::info(&format!(
-            "OK  Python {}.{} ({})",
-            v.0,
-            v.1,
-            p.prog.join(" ")
-        )),
-        Err(e) => {
-            ok = false;
-            util::info(&format!("MISSING  {e}"));
+    if let Some(explicit) = s.o.python.as_deref() {
+        match toolchain::find_python(Some(explicit), s.m.py_min) {
+            Ok((p, v)) => util::info(&format!(
+                "OK  Python {}.{} ({})",
+                v.0,
+                v.1,
+                p.prog.join(" ")
+            )),
+            Err(e) => {
+                ok = false;
+                util::info(&format!("MISSING  {e}"));
+            }
         }
+    } else if let Some(uv) = toolchain::find_uv(Some(&s.root)) {
+        let ver = toolchain::uv_version(&uv).unwrap_or_else(|| "uv".into());
+        util::info(&format!(
+            "OK  {ver} ({}) -- manages local Python {} in .installer\\venv",
+            uv.display(),
+            s.m.py_version
+        ));
+    } else {
+        util::info(&format!(
+            "OK  uv will be downloaded automatically into .installer\\bin (local Python {})",
+            s.m.py_version
+        ));
     }
     util::heading("Compiler");
     match toolchain::detect_build_env() {
@@ -906,7 +937,17 @@ fn cmd_doctor(s: &Session) -> Result<()> {
         s.check_title(&g)?;
         match (g.eboot_elf().is_file(), game::classify(&g.eboot_bin()).ok()) {
             (true, _) => util::info("OK  EBOOT.elf present"),
-            (false, Some(game::Kind::RetailSelf)) => util::info("NOTE  EBOOT.BIN is encrypted; the installer will decrypt it with RPCS3 (--rpcs3 <rpcs3.exe>)"),
+            (false, Some(game::Kind::RetailSelf)) => {
+                match game::find_existing_rpcs3(&s.root, s.o.rpcs3.as_deref())? {
+                    Some(r) => util::info(&format!(
+                        "OK  EBOOT.BIN is encrypted; will decrypt with RPCS3 ({})",
+                        r.display()
+                    )),
+                    None => util::info(
+                        "OK  EBOOT.BIN is encrypted; RPCS3 will be downloaded automatically into .installer\\tools\\rpcs3",
+                    ),
+                }
+            }
             (false, k) => util::info(&format!("??  EBOOT.BIN: {k:?}")),
         }
     }

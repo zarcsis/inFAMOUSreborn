@@ -38,6 +38,7 @@ pub struct Manifest {
     pub port: String,
     pub toolkit: String,
 
+    pub py_version: String,
     pub py_min: (u32, u32),
     pub py_requirements: Vec<String>,
     pub py_packages: Vec<String>,
@@ -173,6 +174,9 @@ impl Manifest {
         let export = opt_table(&root, "export")?;
         let update = opt_table(&root, "update")?;
 
+        let py_version = opt_s(python, "python", "version")?
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "3.15".into());
         let py_min_s = opt_s(python, "python", "min_version")?.unwrap_or_else(|| "3.10".into());
         let py_min = {
             let mut it = py_min_s.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
@@ -240,6 +244,7 @@ impl Manifest {
             link_name: opt_s(game, "game", "link_name")?,
             port: s(layout, "layout", "port")?,
             toolkit: s(layout, "layout", "toolkit")?,
+            py_version,
             py_min,
             py_requirements: list(python, "python", "requirements")?,
             py_packages: list(python, "python", "packages")?,

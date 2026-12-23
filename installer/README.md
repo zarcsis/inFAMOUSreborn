@@ -1,6 +1,6 @@
 # infamous-installer
 
-Builds the inFamous (BCES00220) PC port from the player's **own** copy of the game. The port's
+Builds the inFamous (`BCES00220` / `BCES00609`) PC port from the player's **own** copy of the game. The port's
 repository holds no game code and no game data. The installer regenerates all of it from the
 player's dump, applies the port's patches, compiles it and writes a launcher.
 
@@ -16,11 +16,13 @@ cargo build --release
 
 You need:
 
-* **Your inFamous disc dump**: the folder that contains `PS3_GAME` (European release, BCES00220).
-* **Python 3.10+** from python.org, with "Add python.exe to PATH" ticked.
-* **Visual Studio 2022 Build Tools** with the *Desktop development with C++* workload and the
-  *C++ Clang Compiler for Windows* component.
-* **RPCS3**, if your `PS3_GAME\USRDIR` has only `EBOOT.BIN` and no decrypted `EBOOT.elf`.
+* **Your inFamous disc dump**: the folder that contains `PS3_GAME` (European release, `BCES00220` or `BCES00609`).
+* **Python** is managed automatically via [uv](https://docs.astral.sh/uv/) (local Python 3.15
+  in `.installer\python` and `.installer\venv`); no system Python installation is needed.
+* **Visual Studio 2026 Build Tools** (or Visual Studio 2022) with the *Desktop development with C++*
+  workload and the *C++ Clang Compiler for Windows* component.
+* **RPCS3** is downloaded automatically into `.installer\tools\rpcs3` if your `PS3_GAME\USRDIR`
+  has only `EBOOT.BIN` and no decrypted `EBOOT.elf` (pass `--rpcs3` to use an existing copy).
 * Roughly 10 GB of free disk space and 16 GB of RAM. The generated C++ files are large.
 
 Double-click `infamous-installer.exe`, or run it from a terminal:
@@ -32,7 +34,7 @@ infamous-installer doctor          :: check the prerequisites only
 
 The installer runs these steps:
 
-1. It reads `PARAM.SFO` and refuses any game that isn't BCES00220.
+1. It reads `PARAM.SFO` and refuses any game that isn't a supported European release (`BCES00220` / `BCES00609`).
 2. It decrypts `EBOOT.BIN` to `EBOOT.elf` with `rpcs3 --decrypt` if needed. You can also do this
    yourself in RPCS3 with *Utilities → Decrypt PS3 Binaries*.
 3. It checks the SHA-256 of `EBOOT.elf` against the version the port was made from.

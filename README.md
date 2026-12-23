@@ -5,7 +5,7 @@
 > Forks are not supported, and bugs from forks won't be fixed.
 
 An unofficial native Windows port of **inFamous** (PlayStation 3, 2009, European
-release `BCES00220`). The game's PowerPC (PPU) and SPU code is statically
+releases `BCES00220` / `BCES00609`). The game's PowerPC (PPU) and SPU code is statically
 recompiled to x86-64 C/C++ with [ps3recomp](https://github.com/sp00nznet/ps3recomp),
 so it runs as a normal Windows program rather than under an emulator.
 
@@ -35,7 +35,7 @@ Setup need one run of the new Setup on the same folder first.
 
 ## Requirements
 
-- Your own inFamous disc dump, European release (`BCES00220`).
+- Your own inFamous disc dump, European release (`BCES00220` or `BCES00609`).
 - Windows 10 or 11 (64-bit) and a GPU with Direct3D 12 support.
 - A CPU with SSE4.1 (2008 or newer). On CPUs without AVX2 (Intel before 2013, Pentium/Celeron
   without AVX, AMD before 2015) Setup builds a slower compatibility version automatically.
@@ -44,13 +44,15 @@ Setup need one run of the new Setup on the same folder first.
   cores saturated, running every lane of a parallel pass on its own thread finishes the pass faster
   (bench on a 6/6 i5-9400 without a frame limiter: 50.2 -> 54.2 fps average in the same run, p99
   frame time 25.4 -> 24.0 ms, task wait 11.4 -> 9.3 ms).
-- [Python 3.10+](https://www.python.org/downloads/) with "Add python.exe to
-  PATH" ticked.
-- [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)
-  with the **Desktop development with C++** workload and the **C++ Clang
+- Python is managed locally via [uv](https://docs.astral.sh/uv/) (Python 3.15 in
+  `.installer\venv`); no system Python installation is required (`uv` is downloaded
+  automatically if not already installed).
+- [Visual Studio 2026 Build Tools](https://visualstudio.microsoft.com/downloads/) (Visual Studio 2022
+  is also supported) with the **Desktop development with C++** workload and the **C++ Clang
   Compiler for Windows** component.
-- [RPCS3](https://rpcs3.net), only if your `PS3_GAME\USRDIR` has `EBOOT.BIN`
-  but no decrypted `EBOOT.elf`. Setup uses it to decrypt the executable.
+- [RPCS3](https://rpcs3.net) is downloaded automatically into `.installer\tools\rpcs3`
+  when your `PS3_GAME\USRDIR` has `EBOOT.BIN` without a decrypted `EBOOT.elf` (you can
+  still point at an existing `rpcs3.exe` with `--rpcs3` for offline use).
 - About 10 GB of free disk space and 16 GB of RAM.
 
 ## Building manually

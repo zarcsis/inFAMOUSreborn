@@ -19,8 +19,9 @@
 
 [game]
 title = "inFamous"
-title_ids = ["BCES00220"]
-# sha256 of the decrypted PS3_GAME/USRDIR/EBOOT.elf the port was built from (European disc).
+title_ids = ["BCES00220", "BCES00609"]
+# sha256 of the decrypted PS3_GAME/USRDIR/EBOOT.elf the port was built from
+# (European disc; BCES00220 and BCES00609 share the same decrypted EBOOT.elf).
 eboot_sha256 = ["095d851432f3b55179cd725b46838ffedb3e5eb9f73889e52b6f11f3d3f494fd"]
 # The port's tools (and run.cmd) look for the game at ../<this name>. The installer links the
 # player's dump there (a directory junction on Windows), wherever it really is.
@@ -31,6 +32,7 @@ port = "infamous-recomp"
 toolkit = "ps3recomp"
 
 [python]
+version = "3.15"
 min_version = "3.10"
 requirements = ["ps3recomp/requirements.txt"]
 # Used by the asset tools in infamous-recomp/tools.
@@ -224,8 +226,8 @@ configure = ["{cmake}", "-S", "{port}", "-B", "{port}/build-install", "-G", "Nin
              "-DCMAKE_BUILD_TYPE=Release",
              "-DPORT_PPU_REGCACHE=ON",
              "-DPORT_PPU_MEMLEAN=ALL",
-             # PGO profile written by LLVM 19 (Visual Studio 2022's clang-cl). CMakeLists.txt probes the
-             # compiler with it at configure time and builds without PGO if it cannot read the profile.
+             # PGO profile written by LLVM 19 (also readable by VS 2026's clang-cl 22). CMakeLists.txt
+             # probes the compiler with it at configure time and builds without PGO if incompatible.
              "-DPORT_PGO=USE", "-DPORT_PGO_PROFILE={installer}/pgo/infamous.profdata",
              "-DPORT_REQUIRE_SDL3=ON",
              "-DPORT_SCRUB_PRIVATE=ON",

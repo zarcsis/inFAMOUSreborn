@@ -413,11 +413,14 @@ endif()
 option(PORT_C_NO_TLS_GUARDS "C sources (lifted SPU + runtime C): no on-demand TLS-init guards (v181)" ON)
 set(_c_no_tlsg "")
 if(PORT_C_NO_TLS_GUARDS AND MSVC AND CMAKE_C_COMPILER_ID MATCHES "Clang")
-    # v182: v181 picked /Zc:tlsGuards- because check_c_compiler_flag passed -- but clang-cl only WARNS
-    # "argument unused during compilation" for it (clang 18: the flag is in the ignored list, no cc1 option),
-    # so the build kept all ~75k guards in C code (perf182 exe: spu_tlc still had two guard checks per hop).
-    # Always use the MSVC-compat-19.24 route for C sources (verified: removes the guard for C, clang 18).
-    set(_c_no_tlsg "/clang:-fms-compatibility-version=19.24")
+    # Clang 20+ (Visual Studio 2026 Build Tools) natively implements /Zc:tlsGuards- without
+    # requiring an artificially low _MSC_VER. Older Clang (18/19 in VS 2022) ignored that flag,
+    # so keep the MSVC-compat-19.24 route for them.
+    if(CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 20)
+        set(_c_no_tlsg "/Zc:tlsGuards-")
+    else()
+        set(_c_no_tlsg "/clang:-fms-compatibility-version=19.24")
+    endif()
     message(STATUS "C sources:       no TLS-init guards via ${_c_no_tlsg} (PORT_C_NO_TLS_GUARDS=ON, v181)")
     if(TARGET ps3recomp_runtime)
         target_compile_options(ps3recomp_runtime PRIVATE "$<$<COMPILE_LANGUAGE:C>:${_c_no_tlsg}>")
