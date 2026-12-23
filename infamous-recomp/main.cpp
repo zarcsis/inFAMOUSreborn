@@ -407,7 +407,7 @@ static bool alloc_guest_vm_large(const char* spec)
     if (!lp_privilege()) return false;
     enum { MAXR = 8 };
     unsigned long long lo[MAXR], hi[MAXR]; int n = 0;
-    const char* p = (spec[0] == '1' && !spec[1]) ? "0-10000000,40000000-50000000" : spec;
+    const char* p = (spec[0] == '1' && !spec[1]) ? "0-20000000" : spec;
     while (*p && n < MAXR) {
         char* e1; unsigned long long a = strtoull(p, &e1, 16);
         if (*e1 != '-') break;

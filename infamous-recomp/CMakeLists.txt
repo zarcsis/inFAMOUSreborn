@@ -402,6 +402,12 @@ option(PORT_SPU_AVX2 "Compile lifted SPU code with AVX2/FMA/BMI2 (Haswell+)" ON)
 if(PORT_SPU_AVX2 AND TARGET ps3recomp_runtime AND (NOT MSVC OR CMAKE_C_COMPILER_ID MATCHES "Clang"))
     target_compile_options(ps3recomp_runtime PRIVATE -mavx2 -mfma -mbmi2)
 endif()
+# Fast hardware SSE/FMA xfloat path for lifted SPU code and the SPU interpreter
+# (spu_helpers.h SPU_FAST_FLOAT). Upstream's exact Cell BE f64x4 TwoSum engine
+# stays the default in ps3recomp for exact-float tests.
+if(TARGET ps3recomp_runtime)
+    target_compile_definitions(ps3recomp_runtime PRIVATE SPU_FAST_FLOAT=1)
+endif()
 
 # v181 PORT_C_NO_TLS_GUARDS (default ON): clang-cl in MSVC >= 19.25 compatibility puts an on-demand TLS-init guard
 # (load __tls_guard, test, call __dyn_tls_on_demand_init) in front of EVERY access to an extern thread-local -- ~75k
@@ -528,7 +534,7 @@ endif()
 if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
-        COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
+        COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;SPU_FAST_FLOAT=1")
     if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # 2026-10-04: + AVX2/FMA/BMI2 (user CPU: i7-14700F). SPU fma/fms/fnms called
         # libm fmaf() per lane (~2% of every SPU thread); with -mfma it is one vfmadd,

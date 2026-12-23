@@ -285,9 +285,10 @@ static void pm_thread()
     uint32_t A = 0; bool lq = false, ls = false, script_done = false;
     for (int pass = 0; pass < 600 && !(script_done && lq && ls); pass++) {
         if (!script_done && pm_match(0x4222AA84u, PM_ANCHOR_W, 9)) { A = 0x4222AA84u; script_done = pm_patch_script(A); }
-        /* scan committed guest memory 0x40000000..0x60000000 for the script anchor and the two lang keys */
+        /* scan committed guest memory 0x10000000..0x60000000 for the script anchor and the two lang keys
+         * (sys_memory_allocate allocates from 0x10000000 in upstream ps3recomp, 0x40000000 in older builds) */
         static const char k_q[] = "u_menu_quit_demo", k_s[] = "u_menu_restart_demo";
-        uint8_t* lo = vm_base + 0x40000000ull; uint8_t* hi = vm_base + 0x60000000ull;
+        uint8_t* lo = vm_base + 0x10000000ull; uint8_t* hi = vm_base + 0x60000000ull;
         for (uint8_t* p = lo; p < hi && !(script_done && lq && ls);) {
             inf_mbi m; if (!VirtualQuery(p, &m, sizeof m)) break;
             uint8_t* rb = (uint8_t*)m.base; uint8_t* re = rb + m.size; if (re > hi) re = hi;
