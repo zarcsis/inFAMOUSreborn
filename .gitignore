@@ -3,7 +3,9 @@
 installer/target/
 .installer/
 Play inFamous.cmd
+Update inFamous.cmd
 inFamous.exe
+installer/launch.txt
 
 # Game data must never be committed
 /Infamous (Europe) (Fr,De,Es,It,Nl)
