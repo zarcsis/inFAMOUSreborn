@@ -691,6 +691,18 @@ fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<Pa
     let err = vars.expand(s.m.launch_stderr.as_deref().unwrap_or(""))?;
     write_launch_file(s, vars, exe, elf, &cwd, &out, &err)?;
     if cfg!(windows) {
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            let built_launcher = dir.join("infamous-launch.exe");
+            if built_launcher.is_file() {
+                let dst = s.root.join(format!("{}.exe", s.m.game_title));
+                let _ = util::copy_file(&built_launcher, &dst);
+            }
+        }
+    }
+    if cfg!(windows) {
         let mut t = String::from("@echo off\r\nrem Created by infamous-installer. Re-run the installer to regenerate.\r\nsetlocal\r\n");
         t.push_str(&format!("cd /d \"{cwd}\"\r\n"));
         for (k, v) in &s.m.launch_env {
@@ -845,12 +857,6 @@ fn cmd_package(s: &Session) -> Result<()> {
             );
         }
     }
-    // Keep updater-downloadable copies in the published repository. The package itself maps these
-    // binaries directly to their installed locations below, so it does not carry duplicate copies.
-    let bin_dir = s.installer_dir.join("bin");
-    std::fs::create_dir_all(&bin_dir)?;
-    std::fs::copy(&me, bin_dir.join(format!("infamous-installer{ext}")))?;
-    std::fs::copy(&launcher, bin_dir.join(format!("infamous-launch{ext}")))?;
     let mut skip = Vec::new();
     if let Some(l) = &s.m.link_name {
         skip.push(l.clone());

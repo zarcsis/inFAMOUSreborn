@@ -310,8 +310,6 @@ exclude = [
 ]
 keep = [
   "installer/pgo/infamous.profdata",
-  # Published for self-update: mapped to installer/infamous-installer.exe and inFamous.exe.
-  "installer/bin/infamous-installer.exe", "installer/bin/infamous-launch.exe",
   # only the build files the tree needs ("**/CMakeLists.txt" also pulled in excluded folders that have one)
   "infamous-recomp/CMakeLists.txt",
   "ps3recomp/CMakeLists.txt",
@@ -337,7 +335,7 @@ forbid = [
 # `infamous-installer update` and the setup's "Update now": where new versions come from. The repository
 # is the curated github/ working copy (publish-github.cmd pushes it). Only files whose content differs are downloaded.
 [update]
-repo = "whompay/inFAMOUSreborn"
+repo = "zarcsis/inFAMOUSreborn"
 branch = "main"
 # Folder inside the repository that holds this tree ("" = the repository root).
 path = ""
