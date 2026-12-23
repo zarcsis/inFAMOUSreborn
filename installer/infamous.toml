@@ -319,8 +319,8 @@ keep = [
   "infamous-recomp/spu/jobmods_extra_map.json",
   "infamous-recomp/spu/jobmod_50f371dc382d_e3D90/lodx_v231.h",
   "infamous-recomp/spu/jobmod_50f371dc382d_e3D90/lodx_v233.h",
-  # SDL3 for PlayStation / Steam controllers (ps3recomp/libs/input/pad_sdl3.c)
-  "sdl3/include/**", "sdl3/lib/x64/SDL3.dll", "sdl3/LICENSE.txt", "sdl3/README.txt",
+  # SDL3 submodule for PlayStation / Steam controllers (ps3recomp/libs/input/pad_sdl3.c, statically linked)
+  "sdl3/**",
 ]
 # Files that must never be published or packed into a setup: `export` and `package` stop with an
 # error if the rules above would let any of them through.

@@ -34,12 +34,34 @@
 /* Defined here and, for builds without this file, by the title (selectany: whichever is linked wins). */
 __declspec(selectany) volatile uint32_t g_pad_lightbar_rgb = 0;
 
+#ifdef PS3RECOMP_SDL3_STATIC
+#define p_SDL_Init                      SDL_Init
+#define p_SDL_SetHint                   SDL_SetHint
+#define p_SDL_GetError                  SDL_GetError
+#define p_SDL_free                      SDL_free
+#define p_SDL_GetGamepads               SDL_GetGamepads
+#define p_SDL_OpenGamepad               SDL_OpenGamepad
+#define p_SDL_CloseGamepad              SDL_CloseGamepad
+#define p_SDL_GamepadConnected          SDL_GamepadConnected
+#define p_SDL_GetGamepadID              SDL_GetGamepadID
+#define p_SDL_GetGamepadType            SDL_GetGamepadType
+#define p_SDL_GetGamepadName            SDL_GetGamepadName
+#define p_SDL_GetGamepadButton          SDL_GetGamepadButton
+#define p_SDL_GetGamepadAxis            SDL_GetGamepadAxis
+#define p_SDL_UpdateGamepads            SDL_UpdateGamepads
+#define p_SDL_RumbleGamepad             SDL_RumbleGamepad
+#define p_SDL_SetGamepadLED             SDL_SetGamepadLED
+#define p_SDL_SetGamepadPlayerIndex     SDL_SetGamepadPlayerIndex
+#define p_SDL_GetGamepadConnectionState SDL_GetGamepadConnectionState
+#define p_SDL_GetGamepadTypeForID       SDL_GetGamepadTypeForID
+#else
 #define SDLFN(X) X(SDL_Init) X(SDL_SetHint) X(SDL_GetError) X(SDL_free) X(SDL_GetGamepads) X(SDL_OpenGamepad) \
     X(SDL_CloseGamepad) X(SDL_GamepadConnected) X(SDL_GetGamepadID) X(SDL_GetGamepadType) X(SDL_GetGamepadName) \
     X(SDL_GetGamepadButton) X(SDL_GetGamepadAxis) X(SDL_UpdateGamepads) X(SDL_RumbleGamepad) X(SDL_SetGamepadLED) \
     X(SDL_SetGamepadPlayerIndex) X(SDL_GetGamepadConnectionState) X(SDL_GetGamepadTypeForID)
 #define SDL_DECL(n) static __typeof__(n)* p_##n;
 SDLFN(SDL_DECL)
+#endif
 
 #define MAXPADS 4
 
@@ -68,6 +90,7 @@ int pad_rumble_enabled(void)
     return v;
 }
 
+#ifndef PS3RECOMP_SDL3_STATIC
 static HMODULE load_sdl(void)
 {
     const char* forced = getenv("PAD_SDL3_DLL");
@@ -83,6 +106,7 @@ static HMODULE load_sdl(void)
     _snwprintf(path, MAX_PATH + 64, L"%ls\\..\\..\\sdl3\\lib\\x64\\SDL3.dll", dir);
     return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
 }
+#endif
 
 static const char* type_name(SDL_GamepadType t)
 {
@@ -110,6 +134,7 @@ static int start(void)
         else if (strlen(e) == 6) { char* end = NULL; const unsigned long v = strtoul(e, &end, 16); if (end && !*end) g_pad_lightbar_rgb = 0x01000000u | (uint32_t)v; }
     }
 
+#ifndef PS3RECOMP_SDL3_STATIC
     HMODULE h = load_sdl();
     if (!h) {
         printf("[cellPad] SDL3.dll not found (next to the exe or in sdl3\\lib\\x64): PlayStation / Steam controllers need it -- XInput only\n");
@@ -117,6 +142,7 @@ static int start(void)
     }
 #define SDL_LOAD(n) p_##n = (__typeof__(n)*)(void*)GetProcAddress(h, #n); if (!p_##n) { printf("[cellPad] SDL3.dll has no %s (too old?) -- XInput only\n", #n); fflush(stdout); return 0; }
     SDLFN(SDL_LOAD)
+#endif
 
     /* only the drivers XInput does not cover */
     p_SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
