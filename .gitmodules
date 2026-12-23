@@ -1,3 +1,7 @@
 [submodule "sdl3"]
 	path = sdl3
 	url = https://github.com/libsdl-org/SDL.git
+[submodule "ps3recomp"]
+	path = ps3recomp
+	url = https://github.com/zarcsis/ps3recomp.git
+	branch = infamous
